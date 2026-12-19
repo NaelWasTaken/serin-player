@@ -255,6 +255,25 @@ fn find_mpv_in_matching_subdirs(base: &Path) -> Option<PathBuf> {
     None
 }
 
+fn ensure_mpv_input_conf() -> Option<PathBuf> {
+    let dir = dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("serin-player");
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("input.conf");
+    let content = "UP add volume 5
+DOWN add volume -5
+RIGHT seek 10
+LEFT seek -10
+s seek 85
+";
+    if fs::write(&path, content).is_ok() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
 pub struct MpvController {
     cmd_tx: Sender<MpvCommand>,
     evt_rx: Receiver<MpvEvent>,
@@ -282,6 +301,9 @@ impl MpvController {
             .arg("--sub-auto=fuzzy")
             .arg(format!("--volume={:.0}", volume.clamp(0.0, 150.0)));
 
+        if let Some(conf_path) = ensure_mpv_input_conf() {
+            cmd.arg(format!("--input-conf={}", conf_path.display()));
+        }
         if hwdec {
             cmd.arg("--hwdec=auto-safe");
         }

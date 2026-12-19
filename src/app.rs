@@ -505,6 +505,12 @@ impl SerinApp {
                             .strong()
                             .color(TEXT_PRIMARY),
                     );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
                     ui.add_space(10.0);
                     let (dot_color, dot_text) = if self.mpv_path.is_some() {
                         (EMERALD, "mpv siap")
@@ -1369,6 +1375,9 @@ impl SerinApp {
                     if ui.button("Cari Ulang mpv").clicked() {
                         self.rescan_mpv();
                     }
+                    if ui.button("Cek Update").clicked() {
+                        launch_updater();
+                    }
                     if small_pill(ui, "Simpan", true).clicked() {
                         self.config.save();
                         self.rescan_mpv();
@@ -1484,4 +1493,41 @@ fn apply_wmp_fluent_theme(ctx: &egui::Context) {
     visuals.window_corner_radius = CornerRadius::same(12);
     visuals.window_stroke = Stroke::new(1.0, BORDER_SUBTLE);
     ctx.set_visuals(visuals);
+}
+
+fn launch_updater() {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let script = dir.join("update.ps1");
+                if script.is_file() {
+                    let _ = std::process::Command::new("powershell")
+                        .args([
+                            "-NoProfile",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-File",
+                            &script.to_string_lossy(),
+                        ])
+                        .spawn();
+                    return;
+                }
+            }
+        }
+        let _ = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "start",
+                "",
+                "https://github.com/NaelWasTaken/serin-player/releases/latest",
+            ])
+            .spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("xdg-open")
+            .arg("https://github.com/NaelWasTaken/serin-player/releases/latest")
+            .spawn();
+    }
 }

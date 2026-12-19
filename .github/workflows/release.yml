@@ -27,6 +27,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/serin-player | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/serin-player.exe dist/serin-player/
+          Copy-Item scripts/*.ps1 dist/serin-player/
           Copy-Item README.md dist/serin-player/
           Copy-Item LICENSE dist/serin-player/
           Compress-Archive -Path dist/serin-player/* -DestinationPath serin-player-windows-x64.zip -Force
