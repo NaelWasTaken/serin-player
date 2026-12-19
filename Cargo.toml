@@ -1,9 +1,9 @@
 [package]
 name = "serin-player"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 authors = ["Serin Player Contributors"]
-description = "Lightweight Rust media player for Windows, built for binge-watching batch-downloaded series with mpv."
+description = "Lightweight Rust media player for Windows, inspired by Windows Media Player and built for batch-downloaded series with mpv."
 license = "MIT"
 
 [dependencies]

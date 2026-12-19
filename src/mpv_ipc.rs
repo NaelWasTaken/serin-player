@@ -52,6 +52,7 @@ pub struct MpvState {
     pub current_audio: Option<i64>,
     pub tracks: Vec<MediaTrack>,
     pub eof_reached: bool,
+    pub ontop: bool,
     pub last_error: Option<String>,
 }
 
@@ -67,6 +68,8 @@ pub enum MpvCommand {
     SetSubTrack(Option<i64>),
     SetAudioTrack(i64),
     ToggleFullscreen,
+    ToggleOnTop,
+    Screenshot,
     Quit,
 }
 
@@ -105,7 +108,6 @@ fn find_file_recursive(dir: &Path, filename_lower: &str, max_depth: usize) -> Op
 }
 
 pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
-    // 1. User-specified custom path
     let trimmed = custom_path.trim().trim_matches('"');
     if !trimmed.is_empty() {
         let p = PathBuf::from(trimmed);
@@ -122,7 +124,6 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
         }
     }
 
-    // 2. Portable binary next to serin-player.exe
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
             for c in [
@@ -139,7 +140,6 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
 
     #[cfg(target_os = "windows")]
     {
-        // 3. Common fixed Windows locations
         for path in [
             r"C:\Program Files\mpv\mpv.exe",
             r"C:\Program Files\mpv player\mpv.exe",
@@ -157,7 +157,6 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
             }
         }
 
-        // 4. WinGet Links & Packages (catches shinchiro.mpv even before PATH refresh)
         if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
             let lad = PathBuf::from(local_app_data);
             let winget_link = lad.join("Microsoft").join("WinGet").join("Links").join("mpv.exe");
@@ -174,7 +173,6 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
             }
         }
 
-        // 5. Scoop install location
         if let Some(user_profile) = env::var_os("USERPROFILE") {
             let up = PathBuf::from(user_profile);
             for c in [
@@ -187,7 +185,6 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
             }
         }
 
-        // 6. ProgramFiles / ProgramFiles(x86) folders containing "mpv"
         for env_key in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
             if let Some(base) = env::var_os(env_key) {
                 if let Some(found) = find_mpv_in_matching_subdirs(&PathBuf::from(base)) {
@@ -196,7 +193,6 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
             }
         }
 
-        // 7. PATH environment variable
         if let Some(path_var) = env::var_os("PATH") {
             for dir in env::split_paths(&path_var) {
                 let candidate = dir.join("mpv.exe");
@@ -206,7 +202,6 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
             }
         }
 
-        // 8. Final fallback using `where mpv.exe` (hidden console)
         if let Ok(output) = Command::new("where")
             .arg("mpv.exe")
             .creation_flags(CREATE_NO_WINDOW)
@@ -409,6 +404,7 @@ fn run_ipc_worker(
         (9, "aid"),
         (10, "filename"),
         (11, "track-list"),
+        (12, "ontop"),
     ] {
         let _ = send_json_line(&mut writer, json!({ "command": ["observe_property", id, prop] }));
     }
@@ -456,6 +452,8 @@ fn run_ipc_worker(
                     json!({ "command": ["set_property", "aid", aid] })
                 }
                 MpvCommand::ToggleFullscreen => json!({ "command": ["cycle", "fullscreen"] }),
+                MpvCommand::ToggleOnTop => json!({ "command": ["cycle", "ontop"] }),
+                MpvCommand::Screenshot => json!({ "command": ["screenshot"] }),
                 MpvCommand::Quit => {
                     let _ = send_json_line(&mut writer, json!({ "command": ["quit"] }));
                     let _ = evt_tx.send(MpvEvent::Disconnected);
@@ -529,6 +527,12 @@ fn run_ipc_worker(
                             "aid" => {
                                 state.current_audio = data.and_then(|v| v.as_i64());
                                 dirty = true;
+                            }
+                            "ontop" => {
+                                if let Some(b) = data.and_then(|v| v.as_bool()) {
+                                    state.ontop = b;
+                                    dirty = true;
+                                }
                             }
                             "filename" => {
                                 if let Some(s) = data.and_then(|v| v.as_str()) {
