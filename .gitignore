@@ -1,0 +1,9 @@
+/target
+Cargo.lock
+*.exe
+*.pdb
+*.log
+mpv/
+mpv.exe
+.DS_Store
+Thumbs.db

@@ -1,0 +1,45 @@
+name: Release Windows Binary
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Windows release binary
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/serin-player | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/serin-player.exe dist/serin-player/
+          Copy-Item README.md dist/serin-player/
+          Copy-Item LICENSE dist/serin-player/
+          Compress-Archive -Path dist/serin-player/* -DestinationPath serin-player-windows-x64.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: serin-player-windows-x64-zip
+          path: serin-player-windows-x64.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: serin-player-windows-x64.zip
+          generate_release_notes: true
