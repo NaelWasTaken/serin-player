@@ -1,12 +1,18 @@
 use serde_json::{json, Value};
 use std::env;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone)]
 pub struct MediaTrack {
@@ -72,23 +78,58 @@ pub enum MpvEvent {
     Disconnected,
 }
 
+fn find_file_recursive(dir: &Path, filename_lower: &str, max_depth: usize) -> Option<PathBuf> {
+    if max_depth == 0 || !dir.is_dir() {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.eq_ignore_ascii_case(filename_lower) {
+                    return Some(path);
+                }
+            }
+        } else if path.is_dir() {
+            subdirs.push(path);
+        }
+    }
+    for sub in subdirs {
+        if let Some(found) = find_file_recursive(&sub, filename_lower, max_depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
-    let trimmed = custom_path.trim();
+    // 1. User-specified custom path
+    let trimmed = custom_path.trim().trim_matches('"');
     if !trimmed.is_empty() {
         let p = PathBuf::from(trimmed);
         if p.is_file() {
             return Some(p);
         }
+        if p.is_dir() {
+            for name in ["mpv.exe", "mpv"] {
+                let candidate = p.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
     }
 
+    // 2. Portable binary next to serin-player.exe
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidates = [
+            for c in [
                 dir.join("mpv.exe"),
                 dir.join("mpv").join("mpv.exe"),
                 dir.join("mpv"),
-            ];
-            for c in candidates {
+            ] {
                 if c.is_file() {
                     return Some(c);
                 }
@@ -98,31 +139,86 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
-            let winget_link = PathBuf::from(local_app_data)
-                .join("Microsoft")
-                .join("WinGet")
-                .join("Links")
-                .join("mpv.exe");
-            if winget_link.is_file() {
-                return Some(winget_link);
-            }
-        }
+        // 3. Common fixed Windows locations
         for path in [
             r"C:\Program Files\mpv\mpv.exe",
+            r"C:\Program Files\mpv player\mpv.exe",
+            r"C:\Program Files\MPV Player\mpv.exe",
+            r"C:\Program Files\mpv.net\mpv.exe",
             r"C:\Program Files (x86)\mpv\mpv.exe",
+            r"C:\Program Files (x86)\mpv player\mpv.exe",
             r"C:\mpv\mpv.exe",
+            r"C:\mpv-x86_64\mpv.exe",
+            r"C:\ProgramData\chocolatey\bin\mpv.exe",
         ] {
             let p = PathBuf::from(path);
             if p.is_file() {
                 return Some(p);
             }
         }
+
+        // 4. WinGet Links & Packages (catches shinchiro.mpv even before PATH refresh)
+        if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
+            let lad = PathBuf::from(local_app_data);
+            let winget_link = lad.join("Microsoft").join("WinGet").join("Links").join("mpv.exe");
+            if winget_link.is_file() {
+                return Some(winget_link);
+            }
+            let winget_packages = lad.join("Microsoft").join("WinGet").join("Packages");
+            if let Some(found) = find_file_recursive(&winget_packages, "mpv.exe", 4) {
+                return Some(found);
+            }
+            let programs_dir = lad.join("Programs");
+            if let Some(found) = find_mpv_in_matching_subdirs(&programs_dir) {
+                return Some(found);
+            }
+        }
+
+        // 5. Scoop install location
+        if let Some(user_profile) = env::var_os("USERPROFILE") {
+            let up = PathBuf::from(user_profile);
+            for c in [
+                up.join("scoop").join("apps").join("mpv").join("current").join("mpv.exe"),
+                up.join("scoop").join("shims").join("mpv.exe"),
+            ] {
+                if c.is_file() {
+                    return Some(c);
+                }
+            }
+        }
+
+        // 6. ProgramFiles / ProgramFiles(x86) folders containing "mpv"
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+            if let Some(base) = env::var_os(env_key) {
+                if let Some(found) = find_mpv_in_matching_subdirs(&PathBuf::from(base)) {
+                    return Some(found);
+                }
+            }
+        }
+
+        // 7. PATH environment variable
         if let Some(path_var) = env::var_os("PATH") {
             for dir in env::split_paths(&path_var) {
                 let candidate = dir.join("mpv.exe");
                 if candidate.is_file() {
                     return Some(candidate);
+                }
+            }
+        }
+
+        // 8. Final fallback using `where mpv.exe` (hidden console)
+        if let Ok(output) = Command::new("where")
+            .arg("mpv.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                for line in stdout.lines() {
+                    let p = PathBuf::from(line.trim());
+                    if p.is_file() {
+                        return Some(p);
+                    }
                 }
             }
         }
@@ -140,6 +236,27 @@ pub fn find_mpv_executable(custom_path: &str) -> Option<PathBuf> {
         }
     }
 
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn find_mpv_in_matching_subdirs(base: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(base).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if name.contains("mpv") {
+            if let Some(found) = find_file_recursive(&path, "mpv.exe", 3) {
+                return Some(found);
+            }
+        }
+    }
     None
 }
 
@@ -180,6 +297,9 @@ impl MpvController {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
 
         let child = cmd
             .spawn()
@@ -226,7 +346,6 @@ fn run_ipc_worker(
         ..Default::default()
     };
 
-    // Wait briefly for mpv to create the IPC pipe/socket.
     let mut connected_stream = None;
     for _ in 0..40 {
         if let Ok(Some(_)) = child.try_wait() {
@@ -253,12 +372,6 @@ fn run_ipc_worker(
         return;
     };
 
-    #[cfg(target_os = "windows")]
-    let Ok(read_stream) = stream.try_clone() else {
-        let _ = evt_tx.send(MpvEvent::Disconnected);
-        return;
-    };
-    #[cfg(not(target_os = "windows"))]
     let Ok(read_stream) = stream.try_clone() else {
         let _ = evt_tx.send(MpvEvent::Disconnected);
         return;
@@ -268,7 +381,6 @@ fn run_ipc_worker(
     state.connected = true;
     let _ = evt_tx.send(MpvEvent::State(state.clone()));
 
-    // Spawn reader thread for mpv JSON lines
     let (line_tx, line_rx) = mpsc::channel::<String>();
     thread::spawn(move || {
         let reader = BufReader::new(read_stream);
@@ -285,7 +397,6 @@ fn run_ipc_worker(
         }
     });
 
-    // Observe core properties
     for (id, prop) in [
         (1, "time-pos"),
         (2, "duration"),
@@ -311,7 +422,6 @@ fn run_ipc_worker(
             break;
         }
 
-        // Drain incoming commands from UI
         while let Ok(cmd) = cmd_rx.try_recv() {
             let payload = match cmd {
                 MpvCommand::LoadFile { path, start_sec } => {
@@ -358,7 +468,6 @@ fn run_ipc_worker(
             }
         }
 
-        // Drain incoming JSON events from mpv
         while let Ok(line) = line_rx.try_recv() {
             if let Ok(val) = serde_json::from_str::<Value>(&line) {
                 let event = val.get("event").and_then(|v| v.as_str()).unwrap_or("");
