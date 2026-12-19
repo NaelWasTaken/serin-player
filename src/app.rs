@@ -428,33 +428,34 @@ impl SerinApp {
             self.play_prev();
         }
 
+        let mut pending_toast: Option<String> = None;
         if let Some(ctrl) = &self.mpv {
             if space_p {
                 ctrl.send(MpvCommand::TogglePause);
-                self.show_toast(if self.mpv_state.paused {
-                    "Play"
+                pending_toast = Some(if self.mpv_state.paused {
+                    "Play".to_string()
                 } else {
-                    "Jeda"
+                    "Jeda".to_string()
                 });
             }
             if right_p {
                 ctrl.send(MpvCommand::SeekRelative(10.0));
-                self.show_toast("+10s");
+                pending_toast = Some("+10s".to_string());
             }
             if left_p {
                 ctrl.send(MpvCommand::SeekRelative(-10.0));
-                self.show_toast("-10s");
+                pending_toast = Some("-10s".to_string());
             }
             if skip_p {
                 ctrl.send(MpvCommand::SeekRelative(self.config.skip_intro_sec));
-                self.show_toast(format!("Skip OP +{:.0}s", self.config.skip_intro_sec));
+                pending_toast = Some(format!("Skip OP +{:.0}s", self.config.skip_intro_sec));
             }
             if mute_p {
                 ctrl.send(MpvCommand::ToggleMute);
-                self.show_toast(if self.mpv_state.muted {
-                    "Suara Aktif"
+                pending_toast = Some(if self.mpv_state.muted {
+                    "Suara Aktif".to_string()
                 } else {
-                    "Mute"
+                    "Mute".to_string()
                 });
             }
             if fs_p {
@@ -462,8 +463,11 @@ impl SerinApp {
             }
             if cap_p {
                 ctrl.send(MpvCommand::Screenshot);
-                self.show_toast("Screenshot disimpan");
+                pending_toast = Some("Screenshot disimpan".to_string());
             }
+        }
+        if let Some(msg) = pending_toast {
+            self.show_toast(msg);
         }
     }
 
@@ -525,8 +529,12 @@ impl SerinApp {
                         )
                         .clicked()
                         {
+                            let mut sent = false;
                             if let Some(ctrl) = &self.mpv {
                                 ctrl.send(MpvCommand::ToggleOnTop);
+                                sent = true;
+                            }
+                            if sent {
                                 self.show_toast("Toggle Always on Top");
                             }
                         }
@@ -541,8 +549,12 @@ impl SerinApp {
                             )
                             .clicked()
                         {
+                            let mut sent = false;
                             if let Some(ctrl) = &self.mpv {
                                 ctrl.send(MpvCommand::Screenshot);
+                                sent = true;
+                            }
+                            if sent {
                                 self.show_toast("Screenshot disimpan");
                             }
                         }
@@ -640,8 +652,12 @@ impl SerinApp {
                                     )
                                     .clicked()
                                 {
+                                    let mut sent = false;
                                     if let Some(ctrl) = &self.mpv {
                                         ctrl.send(MpvCommand::SetSpeed(spd));
+                                        sent = true;
+                                    }
+                                    if sent {
                                         self.show_toast(format!("Kecepatan {spd:.2}x"));
                                     }
                                 }
@@ -741,8 +757,12 @@ impl SerinApp {
                         .add_enabled(active, deck_btn("-10", 42.0))
                         .clicked()
                     {
+                        let mut sent = false;
                         if let Some(ctrl) = &self.mpv {
                             ctrl.send(MpvCommand::SeekRelative(-10.0));
+                            sent = true;
+                        }
+                        if sent {
                             self.show_toast("-10s");
                         }
                     }
@@ -785,8 +805,12 @@ impl SerinApp {
                         .add_enabled(active, deck_btn("+10", 42.0))
                         .clicked()
                     {
+                        let mut sent = false;
                         if let Some(ctrl) = &self.mpv {
                             ctrl.send(MpvCommand::SeekRelative(10.0));
+                            sent = true;
+                        }
+                        if sent {
                             self.show_toast("+10s");
                         }
                     }
@@ -809,9 +833,14 @@ impl SerinApp {
                         )
                         .clicked()
                     {
+                        let skip_sec = self.config.skip_intro_sec;
+                        let mut sent = false;
                         if let Some(ctrl) = &self.mpv {
-                            ctrl.send(MpvCommand::SeekRelative(self.config.skip_intro_sec));
-                            self.show_toast(format!("Skip OP +{:.0}s", self.config.skip_intro_sec));
+                            ctrl.send(MpvCommand::SeekRelative(skip_sec));
+                            sent = true;
+                        }
+                        if sent {
+                            self.show_toast(format!("Skip OP +{skip_sec:.0}s"));
                         }
                     }
 
@@ -946,8 +975,7 @@ impl SerinApp {
                     ui.add(
                         egui::ProgressBar::new(overall)
                             .desired_height(3.0)
-                            .fill(EMERALD)
-                            .corner_radius(CornerRadius::same(2)),
+                            .fill(EMERALD),
                     );
                 }
 
@@ -1096,8 +1124,7 @@ impl SerinApp {
                                     ui.add(
                                         egui::ProgressBar::new(ratio)
                                             .desired_height(2.5)
-                                            .fill(ACCENT)
-                                            .corner_radius(CornerRadius::same(2)),
+                                            .fill(ACCENT),
                                     );
                                 }
                             });
